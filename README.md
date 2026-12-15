@@ -18,17 +18,18 @@ Describe a system in plain English and the AI lays it out on a shared canvas whi
 
 1. [Features](#features)
 2. [System architecture](#system-architecture)
-3. [Engineering deep dives](#engineering-deep-dives)
-4. [Data model](#data-model)
-5. [API overview](#api-overview)
-6. [Repository structure](#repository-structure)
-7. [Tech stack](#tech-stack)
-8. [Getting started](#getting-started)
-9. [Testing and CI/CD](#testing-and-cicd)
-10. [Deployment](#deployment)
-11. [Design decisions](#design-decisions)
-12. [In-house realtime engine](#in-house-realtime-engine)
-13. [Known limitations and roadmap](#known-limitations-and-roadmap)
+3. [Quality attributes](#quality-attributes): maintainability, scalability, reliability, security, observability
+4. [Engineering deep dives](#engineering-deep-dives)
+5. [Data model](#data-model)
+6. [API overview](#api-overview)
+7. [Repository structure](#repository-structure)
+8. [Tech stack](#tech-stack)
+9. [Getting started](#getting-started)
+10. [Testing and CI/CD](#testing-and-cicd)
+11. [Deployment](#deployment)
+12. [Design decisions](#design-decisions)
+13. [In-house realtime engine](#in-house-realtime-engine)
+14. [Known limitations, technical debt and roadmap](#known-limitations-technical-debt-and-roadmap)
 
 ## Features
 
@@ -42,6 +43,8 @@ Describe a system in plain English and the AI lays it out on a shared canvas whi
 | **Undo** | Every AI canvas change is snapshotted first and can be reverted. |
 | **Collaboration** | Live cursors, presence, shared editing, owner and collaborator roles. |
 | **Starter templates and export** | Microservices, CI/CD and event-driven starters. Export to Mermaid, PNG or JSON. |
+| **Open canvas** | The site opens straight onto a canvas, with no account needed. A signed-out draft lives in the browser; signing in saves it as a project (up to 5 per account). |
+| **Diagram editing** | 12 shapes, free-standing lines and arrows, styleable edges (path, dash, width, 10 arrowheads), adjustable text size (A−/A+ or Ctrl/⌘+Shift+< / >), double-click anywhere to write text, light and dark themes. |
 
 ## System architecture
 
@@ -86,6 +89,29 @@ sequenceDiagram
 
 The API is strictly layered: **route -> controller -> service**. Controllers validate input with a shared Zod schema, call exactly one service and reply through one response envelope. Services hold the logic and fail fast with `appAssert`. They never touch `req` or `res`. One error handler turns validation, application and unexpected errors into consistent responses.
 
+The web app is layered the same way: **component -> hook -> API function -> HTTP client**. Every server operation has one TanStack Query hook (`src/hooks/<domain>/`) wrapping one function in `src/api/<domain>.ts`, and all HTTP goes through a single axios instance that handles token refresh. Zustand holds UI state only, never copies of server data, and components contain no business rules.
+
+```mermaid
+flowchart TB
+    subgraph Web["apps/web"]
+        C["components"] --> H["hooks (TanStack Query)"] --> AF["api/*.ts"] --> HC["lib/api.ts (axios + refresh)"]
+        C --> Z["store (Zustand, UI only)"]
+        C --> RT["lib/realtime (Yjs room client)"]
+    end
+    subgraph Server["apps/server"]
+        RO["routes"] --> CO["controllers (Zod)"] --> SE["services (appAssert, access checks)"]
+        SE --> DB["prisma (orm)"]
+        SE --> UT["utils: storage, cache, ai, ratelimiter"]
+        SE --> TR["trigger (tasks)"]
+        SE --> JB["jobs (BullMQ)"]
+    end
+    T["packages/types<br/>Zod schemas, graph analysis, layout"]
+    HC -->|HTTP| RO
+    RT -->|WebSocket| GW["realtime gateway"]
+    Web -. imports .-> T
+    Server -. imports .-> T
+```
+
 Rules the codebase enforces:
 
 1. No model call runs inside a request handler. Handlers trigger a task.
@@ -94,6 +120,59 @@ Rules the codebase enforces:
 4. Every project read or write goes through an owner or collaborator check.
 5. A model's output is a proposal. It is repaired, quality-checked and re-validated before anything touches the canvas.
 6. Session revocation goes through one function that also clears the session cache.
+
+## Quality attributes
+
+How the architecture meets the properties a production system is judged on. Each claim points at the code that delivers it; what is *not* there yet is listed under [technical debt](#known-limitations-technical-debt-and-roadmap).
+
+### Maintainability
+
+- **One place for each concern.** Strict layers on both sides (above). The access rule lives only in `assertProjectAccess` / `assertProjectOwner`, and session revocation only in `revokeSessions`.
+- **One contract for both sides.** Request schemas, canvas types, graph analysis and layout live in `packages/types`, so a change to a request shape is made once and checked by the compiler in both apps.
+- **Consistent errors.** Services throw through `appAssert`, one error handler maps Zod, application and unexpected errors to the `{ status, data, meta?, errors? }` envelope, and the web app reads only `error.code` / `error.message`.
+- **Decisions are written down.** Four [architecture decision records](docs/adr/) explain the non-obvious choices, and `context/` holds the architecture, UI and coding-standards notes the code follows.
+- **Enforced in CI.** Strict TypeScript, ESLint and 260 tests run on every push and pull request.
+
+### Scalability
+
+Every tier scales on its own. State lives in Postgres, Redis and blob storage, except the live rooms, which are designed to span instances.
+
+| Tier | How it scales | Where |
+|---|---|---|
+| Web (Next.js) | Stateless; served from Vercel's edge. | `apps/web` |
+| API (Express) | Stateless request handling behind a load balancer. Sessions are in Postgres (cached in Redis), rate limits are in Redis, so any instance can serve any request. | `apps/server/src` |
+| Realtime rooms | One in-memory Yjs document per room per instance. Instances relay updates over Redis pub/sub and take a Redis lock to save, so a room can be served by several instances at once. Proven by tests and a local two-instance run. | `realtime/bus.ts`, `scale.test.ts` |
+| AI work | Off the request path entirely: Trigger.dev runs tasks on its own workers. Concurrency limits (one run per project, four in total, tuned to the providers' quotas) protect the model quotas as load grows. The API only records a run and triggers. | `src/trigger/`, `trigger/limits.ts` |
+| Email | BullMQ worker that runs in the API process or as its own process (`pnpm --filter server worker`). | `src/jobs/` |
+| Data | Postgres keeps only metadata and references; large artifacts (canvas state, specs, snapshots) go to blob storage, so rows stay small. Feeds are trimmed to the newest 200 messages. | `utils/storage/` |
+| Hot paths | Session checks cached for 60 s; cursor traffic batched every 50 ms per room; AI canvas writes applied in batches. | `middleware/authenticate.ts`, `realtime/presence.ts` |
+
+Two Redis instances on purpose: the queue and rate limiter use `noeviction` (BullMQ loses jobs otherwise), while the cache uses `volatile-lru` so it can evict ([docker-compose.yml](docker-compose.yml)).
+
+### Reliability
+
+| Failure | What happens |
+|---|---|
+| Postgres unreachable | The API refuses to boot; at runtime `/health` returns `503` so a load balancer stops sending traffic. |
+| Redis down or slow | A circuit breaker moves rate limiting to a bounded in-memory limiter; the cache reads as a miss and auth falls back to Postgres (fails closed, never open); the realtime bus keeps each instance serving its own sockets and every room republishes its state when Redis returns. |
+| AI provider slow, rate limited or wrong | Per-attempt timeout, one retry on 429/5xx, then the next provider. A plan that fails the quality gate counts as a failure. A provider circuit breaker pauses a failing provider. |
+| Blob write fails | The room stays dirty, tells its users "saving failed, retrying" and retries. A failed *read* fails the join rather than loading older data that the next save would write over. |
+| API restart or deploy | `SIGTERM` flushes every room to storage, stops accepting connections, lets requests finish, then closes workers, cache and database (10 s cap). Clients reconnect and resync with a state-vector handshake, sending only what the server is missing. |
+| Bad AI change | Every AI edit is snapshotted first and can be undone; Stop cancels the run. |
+| Free-tier API asleep or down | Woken by a ping when the site opens and kept awake while a tab is visible. A user action that can't reach it gets a "server is starting" popup; the app checks every 20 s and then says "ready, please try again". Background reads never interrupt with a popup. |
+| Bad client input | Zod validation at every boundary; the realtime gateway removes malformed CRDT entries and closes the socket; per-connection rate and frame limits. |
+| Duplicate work | Email jobs use deterministic ids; refresh-token rotation is one conditional update, so concurrent refreshes cannot both win. |
+
+### Security
+
+Cookie-based JWT auth with a live session check, refresh rotation with replay detection, layered rate limiting, single-use WebSocket tickets with an `Origin` check, server-stamped identities, internal endpoints behind a constant-time secret check, byte-validated private uploads, and `helmet` headers. Details in [deep dive 4](#4-authentication-and-session-security) and [deep dive 5](#5-rate-limiting).
+
+### Observability
+
+- **Health:** `GET /health` reports Postgres, Redis and realtime stats (rooms, connections, update bytes).
+- **Logs:** HTTP access logs (`morgan`, Apache `combined` format in production) and structured JSON lines for realtime events (`{ ts, scope, event, ... }`): joins and leaves, rejected connections and updates, saves, Redis bus outages, and per-room traffic every 10 s.
+- **AI runs:** every run stores provider, model, latency, queue wait, token counts and whether it fell back; `GET /ai/usage/:projectId` aggregates them, and Trigger.dev's dashboard shows each run's logs.
+- **Queues:** an optional, password-protected BullMQ dashboard (`/admin/queues`).
 
 ## Engineering deep dives
 
@@ -172,7 +251,7 @@ A custom limiter rather than a library, because the requirements were specific.
 |---|---|---|
 | **Used for** | AI runs (design, chat, review, spec, image) | Verification and password-reset email |
 | **Why** | Long, retried, and watched live from the browser. Managed durable runs with realtime subscriptions. | Small, high-volume, fire-and-forget. A simple Redis queue fits. |
-| **Reliability** | Per-task retries and max duration | Exponential backoff, deterministic job ids so a token is never queued twice |
+| **Reliability** | Retries happen inside the run (provider timeout, retry and fallback), so the task itself runs once; a 300 s max duration; one run per project and four in total at a time | Exponential backoff, deterministic job ids so a token is never queued twice |
 
 The email worker runs inside the API process and can also run on its own (`pnpm --filter server worker`). It skips malformed payloads, deleted users and already-verified accounts.
 
@@ -262,7 +341,7 @@ AI start endpoints return `202` with `{ runId, publicAccessToken }`. The token i
 ├── .github/workflows/
 │   ├── ci.yml                       typecheck, lint, test, build on every push and PR
 │   └── deploy-tasks.yml             deploys the Trigger.dev tasks on server changes to main
-├── docs/                            deployment guide, AI eval notes, architecture decision records
+├── docs/                            deployment guide, AI eval notes, ADRs, realtime engine spec + failure drills
 ├── context/                         project, architecture and coding-standards notes
 └── docker-compose.yml               local Redis (queue and cache) and Postgres
 ```
@@ -321,13 +400,13 @@ pnpm dev:trigger    # second terminal: run the AI tasks locally via the Trigger.
 ## Testing and CI/CD
 
 ```bash
-pnpm test                      # all workspaces (229 tests)
+pnpm test                      # all workspaces (260 tests)
 pnpm --filter server realtime:load   # realtime load and convergence test (about 5 minutes)
 pnpm typecheck && pnpm lint
 pnpm --filter server ai:eval   # compare AI providers on benchmark prompts (calls real APIs)
 ```
 
-The tests target the parts that are easy to get subtly wrong: the provider fallback runner (timeouts, retries, ordering), plan repair and the quality gate, plan batching, graph analysis (articulation points, cycles, scoring), layout, Mermaid export, the rate-limiter and client-IP trust rules, and the proxy helpers. The realtime engine has the most coverage: CRDT convergence under random, duplicated and reordered updates, the protocol over real sockets (including joining a room that is still loading), persistence and restart, feed identity stamping, per-user undo, and two API instances sharing rooms through an in-memory bus.
+The tests target the parts that are easy to get subtly wrong: the provider fallback runner (timeouts, retries, ordering), plan repair and the quality gate, plan batching, graph analysis (articulation points, cycles, scoring), layout, Mermaid export, the rate-limiter and client-IP trust rules, the proxy helpers, and canvas text sizing. The realtime engine has the most coverage: CRDT convergence under random, duplicated and reordered updates, the protocol over real sockets (including joining a room that is still loading), persistence and restart, feed identity stamping, per-user undo, and two API instances sharing rooms through an in-memory bus.
 
 | Pipeline | Trigger | What it does |
 |---|---|---|
@@ -351,7 +430,7 @@ flowchart LR
 - The WebSocket does not go through the proxy (a Next.js route handler cannot proxy an upgrade). The browser connects to the API directly at `NEXT_PUBLIC_REALTIME_URL`, authenticated by a ticket it fetched through the proxy, and the API checks the request's `Origin` against `CORS_ORIGIN`.
 - The proxy forwards only an allowlist of headers, never follows redirects, and times out at 55 s (Vercel Hobby allows 60 s).
 - The visitor's IP travels in a header the API trusts only when `PROXY_SHARED_SECRET` matches, so rate limits stay per visitor.
-- Render's free tier sleeps when idle. The app treats 502/503/504 as "server waking up" and keeps the loading screen up, retrying for about two minutes instead of showing a signed-out page.
+- Render's free tier sleeps when idle. The web app pings `/health` (which also wakes Postgres) the moment the site opens and every 10 minutes while the tab is visible, so the API is usually up before anyone needs it. Pages that need a session keep a "waking up" splash and retry for about two minutes. When a button needs the API and it isn't answering, a "The server is starting" popup says so and the app checks `/health` every 20 seconds, with no time limit; once it answers, a "The server is ready, please try again" popup appears. While the API is known to be down, such actions are not sent at all (no 55-second hang), and nothing is resent on the user's behalf, so an account can't be created twice (`lib/serverWake.ts`).
 - In production the API refuses to boot without durable storage, never returns canned AI output, and keeps the queue dashboard and IP debug endpoint off by default.
 - Set `TRIGGER_SECRET_KEY` on the API to the **production** (`tr_prod_`) key. A `tr_dev_` key sends tasks to the Dev environment, which only runs while `trigger dev` is open on a laptop.
 
@@ -422,7 +501,7 @@ flowchart LR
 
 Persistence and feeds are in memory during the load test, so it never touches blob storage or Postgres. Numbers from a different machine or a networked deployment will differ.
 
-## Known limitations and roadmap
+## Known limitations, technical debt and roadmap
 
 **Limitations**
 - Free-tier hosting means cold starts on the API and tight limits on the AI providers.
@@ -433,12 +512,23 @@ Persistence and feeds are in memory during the load test, so it never touches bl
 - The browser-level failure drills (API restart with open tabs, two instances on a real Redis, throttled network) are written down but have not been run by hand yet; see [failure-drills.md](docs/realtime-engine/failure-drills.md).
 - Chat history from before the move to the in-house engine was not migrated.
 
+**Technical debt** (known, scoped, and what would come before real production traffic)
+
+| Area | Today | Next step |
+|---|---|---|
+| Observability | Access logs, structured realtime logs, `/health` and per-run AI metrics. No metrics endpoint, tracing or error tracking. | A structured logger (pino) with request ids, Prometheus or OpenTelemetry metrics, and Sentry on both apps. |
+| Test coverage | Deep on the realtime engine, AI pipeline, graph analysis and rate limiter. Thin on services: only the project service has tests; auth, collaborators, specs and the AI service do not. No end-to-end tests. | Service tests against a test database, and Playwright end-to-end tests in CI. |
+| Multi-instance saving | When another instance holds a room's save lock, this instance assumes the holder has the same state and marks itself saved. If Redis dropped updates between them, the saved file can miss this instance's edits until they reconverge. Not reachable on today's single-instance deployment. | Keep the room dirty and retry after the lock expires, or merge with the stored state before writing. |
+| Packaging | The API runs TypeScript through `tsx` and has no container image; the API, WebSocket gateway and email worker share one process by default. | A compiled bundle and a Dockerfile, and the worker as its own process. |
+| Access checks | `assertProjectAccess` makes three to four sequential queries per project request. | One joined query, or a short-lived membership cache. |
+
 **Roadmap**
 - [x] In-house realtime engine replacing Liveblocks.
 - Per-project AI budgets and a response cache for repeated prompts.
 - Version history for the canvas (AI-run snapshots already exist).
 - End-to-end browser tests in CI.
 - Bundle the API for lower memory use and faster cold starts.
+- Metrics, tracing and error tracking (see technical debt).
 
 ## Author
 
