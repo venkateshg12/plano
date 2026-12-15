@@ -3,18 +3,31 @@ name: Deploy AI tasks
 on:
   push:
     branches: [main]
-    paths: ["apps/server/**", "packages/types/**", "pnpm-lock.yaml"]
+    paths:
+      - "apps/server/**"
+      - "packages/types/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/deploy-tasks.yml"
   workflow_dispatch:
 
-concurrency:
-  group: deploy-tasks
-  cancel-in-progress: false   # never cancel a deploy half way
+permissions:
+  contents: read
 
 jobs:
+  # The same typecheck, lint, test and build as CI. Tasks are deployed only from a commit that passes them.
+  ci:
+    name: CI gate
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production    # lets you require a manual approval in repo settings
+    # One deploy at a time, and never cancel one half way. Job-level, so it can't collide with the CI gate's group.
+    concurrency:
+      group: deploy-tasks
+      cancel-in-progress: false
     env:
       TRIGGER_ACCESS_TOKEN: ${{ secrets.TRIGGER_ACCESS_TOKEN }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -42,6 +55,45 @@ jobs:
       REDIS_USERNAME: ${{ secrets.REDIS_USERNAME }}
       REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
     steps:
+      # A missing secret reaches the tasks as an empty value, and used to surface only as a crash deep in
+      # Trigger.dev's indexing step. Check up front instead, with the same rules apps/server/src/constants/env.ts
+      # enforces, and name every problem at once. Values are never printed, only which ones are wrong.
+      - name: Check required secrets
+        shell: bash
+        run: |
+          problems=0
+          fail() { echo "::error title=Missing or invalid secret::$1"; problems=$((problems + 1)); }
+
+          for name in TRIGGER_ACCESS_TOKEN DATABASE_URL CORS_ORIGIN JWT_SECRET JWT_REFRESH_SECRET \
+                      INTERNAL_API_SECRET INTERNAL_API_URL TRIGGER_SECRET_KEY BLOB_READ_WRITE_TOKEN; do
+            [ -n "${!name}" ] || fail "$name is not set in the 'production' environment's secrets."
+          done
+
+          for name in JWT_SECRET JWT_REFRESH_SECRET INTERNAL_API_SECRET; do
+            value="${!name}"
+            if [ -n "$value" ] && [ "${#value}" -lt 32 ]; then
+              fail "$name must be at least 32 characters (generate one with: openssl rand -hex 32)."
+            fi
+          done
+
+          if [ -n "$JWT_SECRET" ] && [ "$JWT_SECRET" = "$JWT_REFRESH_SECRET" ]; then
+            fail "JWT_SECRET and JWT_REFRESH_SECRET must be different."
+          fi
+
+          # Tasks run on Trigger.dev's servers and call back into the API, so this must be the API's public URL.
+          case "$INTERNAL_API_URL" in
+            "") ;;
+            https://*localhost*|https://*127.0.0.1*) fail "INTERNAL_API_URL points at this machine; use the API's public URL (https://<api>.onrender.com)." ;;
+            https://*) ;;
+            *) fail "INTERNAL_API_URL must be the API's public https:// URL (https://<api>.onrender.com)." ;;
+          esac
+
+          if [ "$problems" -gt 0 ]; then
+            echo "$problems problem(s) with the deploy secrets. Fix them in Settings -> Environments -> production, then re-run."
+            exit 1
+          fi
+          echo "All required secrets are set."
+
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4

@@ -411,7 +411,7 @@ The tests target the parts that are easy to get subtly wrong: the provider fallb
 | Pipeline | Trigger | What it does |
 |---|---|---|
 | **CI** (`ci.yml`) | Push to `main`, every pull request | Install, typecheck, lint, test and build. A newer push cancels the older run. |
-| **Deploy AI tasks** (`deploy-tasks.yml`) | Push to `main` touching `apps/server`, `packages/types` or the lockfile | Builds the shared package and runs `trigger deploy`. Environment variables come from the GitHub `production` environment's secrets and are synced to Trigger.dev by `trigger.config.ts`. |
+| **Deploy AI tasks** (`deploy-tasks.yml`) | Push to `main` touching `apps/server`, `packages/types`, the lockfile or the workflow itself | Runs the full CI workflow first as a gate (reused via `workflow_call`), so only a passing commit ships. Then checks the required secrets (present, 32+ characters where the API requires it, a public `https://` `INTERNAL_API_URL`) and names any problem before building, then runs `trigger deploy`. Environment variables come from the GitHub `production` environment's secrets and are synced to Trigger.dev by `trigger.config.ts`. One deploy at a time, never cancelled half way. |
 
 ## Deployment
 

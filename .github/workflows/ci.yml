@@ -4,13 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Also run as the gate in front of deploys (deploy-tasks.yml), so nothing ships without passing these checks.
+  workflow_call:
 
 permissions:
   contents: read
 
-# A newer push to the same branch makes the older run pointless.
+# A newer push to the same branch makes the older run pointless. When this runs inside another workflow,
+# `github.workflow` is the caller's name, so that run gets its own group and never cancels a normal CI run
+# (or is cancelled by one).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
