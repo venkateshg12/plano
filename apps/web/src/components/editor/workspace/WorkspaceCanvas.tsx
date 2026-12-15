@@ -9,6 +9,7 @@ import {
   useFlow,
   useRedo,
   useRoomClient,
+  useRoomStatus,
   useUndo,
   useUpdateMyPresence,
 } from "@/lib/realtime/react";
@@ -56,6 +57,13 @@ const WorkspaceCanvas = ({ project }: { project: ProjectSummary }) => {
     });
     return () => registerSave(null);
   }, [client, registerSave]);
+
+  // The navbar's Save button is outside the room, so it reads the save state from the store, not the room.
+  const { lastSavedAt, saveError } = useRoomStatus();
+  const publishSaveStatus = useCanvasSaveStore((state) => state.publishStatus);
+  useEffect(() => {
+    publishSaveStatus({ lastSavedAt, saveError });
+  }, [lastSavedAt, saveError, publishSaveStatus]);
 
   // "Save" on the signed-out/scratch canvas creates this project; its drawing arrives here. The room
   // has synced by now (RoomGate), so an empty document means a brand-new project to fill.

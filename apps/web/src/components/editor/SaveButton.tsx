@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Loader2, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useRoomStatus } from "@/lib/realtime/react";
 import { useCanvasSaveStore } from "@/store/canvasSave.store";
 
 type SaveDisplayStatus = "idle" | "saving" | "saved" | "error";
@@ -15,14 +14,17 @@ const LABELS: Record<SaveDisplayStatus, string> = {
 };
 
 // Manual save through the room client; reflects the authoritative save state from the server.
+// Rendered in the navbar, outside the realtime room: it must read the room only through the save store,
+// never through a room hook (those throw outside RealtimeProvider and take the whole page down).
 // The server answers a save request with a `saved` frame. If none comes, say so instead of spinning forever.
 const SAVE_TIMEOUT_MS = 8000;
 
 const SaveButton = () => {
   const saveNow = useCanvasSaveStore((state) => state.saveNow);
-  const status = useRoomStatus();
+  const lastSavedAt = useCanvasSaveStore((state) => state.lastSavedAt);
+  const saveError = useCanvasSaveStore((state) => state.saveError);
   const [displayStatus, setDisplayStatus] = useState<SaveDisplayStatus>("idle");
-  const lastSavedAtRef = useRef<number | null>(status.lastSavedAt);
+  const lastSavedAtRef = useRef<number | null>(lastSavedAt);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -35,16 +37,16 @@ const SaveButton = () => {
 
   // A save finished on the server (autosave, or the one we asked for).
   useEffect(() => {
-    if (status.lastSavedAt && status.lastSavedAt !== lastSavedAtRef.current) {
-      lastSavedAtRef.current = status.lastSavedAt;
+    if (lastSavedAt && lastSavedAt !== lastSavedAtRef.current) {
+      lastSavedAtRef.current = lastSavedAt;
       showResult("saved");
     }
-  }, [status.lastSavedAt]);
+  }, [lastSavedAt]);
 
   // The server reported that saving failed.
   useEffect(() => {
-    if (status.saveError) showResult("error");
-  }, [status.saveError]);
+    if (saveError) showResult("error");
+  }, [saveError]);
 
   useEffect(
     () => () => {
