@@ -1,7 +1,8 @@
 "use client";
 
 import { NodeToolbar, Position } from "@xyflow/react";
-import { NODE_COLORS, type ColorPair } from "@repo/types";
+import { AArrowDown, AArrowUp } from "lucide-react";
+import { FONT_SIZES, NODE_COLORS, type ColorPair } from "@repo/types";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/lib/theme";
 import { themedNodeColors } from "@/lib/nodeTheme";
@@ -10,16 +11,25 @@ interface NodeColorToolbarProps {
   visible: boolean;
   activeColor: string;
   onSelect: (pair: ColorPair) => void;
+  /** The label's size in px, and a step up (`1`) or down (`-1`) through FONT_SIZES. */
+  fontSize: number;
+  onFontSizeStep: (direction: 1 | -1) => void;
 }
+
+const SIZE_BUTTON_CLASS =
+  "flex h-6 w-6 items-center justify-center rounded-lg text-copy-muted transition-colors hover:bg-surface hover:text-copy-primary disabled:pointer-events-none disabled:opacity-30";
 
 /*
   Floats just above a selected node. Each swatch is a fill/text pair, so picking one recolours the
-  node and keeps its label readable. `nodrag nopan` keeps clicks here from moving the canvas.
+  node and keeps its label readable; A−/A+ step the label's size (also Ctrl/⌘+Shift+< and >).
+  `nodrag nopan` keeps clicks here from moving the canvas.
  */
 const NodeColorToolbar = ({
   visible,
   activeColor,
   onSelect,
+  fontSize,
+  onFontSizeStep,
 }: NodeColorToolbarProps) => {
   const { resolved: theme } = useTheme();
   return (
@@ -66,6 +76,32 @@ const NodeColorToolbar = ({
           </button>
         );
       })}
+
+      <span className="mx-0.5 h-4 w-px bg-surface-border" aria-hidden="true" />
+
+      <button
+        type="button"
+        title="Smaller text (Ctrl/⌘+Shift+<)"
+        aria-label="Smaller text"
+        disabled={fontSize <= FONT_SIZES[0]}
+        onClick={() => onFontSizeStep(-1)}
+        className={SIZE_BUTTON_CLASS}
+      >
+        <AArrowDown className="h-4 w-4" />
+      </button>
+      <span className="min-w-6 text-center font-mono text-[11px] tabular-nums text-copy-secondary" aria-live="polite">
+        {fontSize}
+      </span>
+      <button
+        type="button"
+        title="Larger text (Ctrl/⌘+Shift+>)"
+        aria-label="Larger text"
+        disabled={fontSize >= FONT_SIZES[FONT_SIZES.length - 1]!}
+        onClick={() => onFontSizeStep(1)}
+        className={SIZE_BUTTON_CLASS}
+      >
+        <AArrowUp className="h-4 w-4" />
+      </button>
     </NodeToolbar>
   );
 };

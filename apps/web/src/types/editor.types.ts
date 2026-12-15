@@ -37,6 +37,9 @@ export type EditorStore = {
   authModal: AuthModalState;
   // A freshly created project whose canvas should be filled from the signed-out draft.
   pendingImport: { projectId: string } | null;
+  // A text node just written onto the canvas by double-click: it opens straight into typing. Local to
+  // this browser, so a collaborator watching the node appear is not put into edit mode too.
+  autoEditNodeId: string | null;
 
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
@@ -50,4 +53,5 @@ export type EditorStore = {
   closeAuthModal: () => void;
   setAuthModalMode: (mode: AuthModalMode) => void;
   setPendingImport: (value: { projectId: string } | null) => void;
+  setAutoEditNodeId: (id: string | null) => void;
 };

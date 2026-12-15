@@ -24,6 +24,7 @@ export const useEditorStore = create<EditorStore>()(
       saveStatus: "idle",
       authModal: { open: false, mode: "sign-in", reason: null },
       pendingImport: null,
+      autoEditNodeId: null,
 
       setSidebarOpen: (open) =>
         set({ sidebarOpen: open }, false, "setSidebarOpen"),
@@ -77,6 +78,8 @@ export const useEditorStore = create<EditorStore>()(
         ),
       setPendingImport: (pendingImport) =>
         set({ pendingImport }, false, "setPendingImport"),
+      setAutoEditNodeId: (autoEditNodeId) =>
+        set({ autoEditNodeId }, false, "setAutoEditNodeId"),
     }),
     { name: "EditorStore" },
   ),

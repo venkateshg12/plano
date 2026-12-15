@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -20,10 +20,13 @@ import {
   DEFAULT_NODE_COLOR,
   FREE_POINT_SHAPE,
   isFreePoint,
+  TEXT_NODE_FONT_SIZE,
   type NodeShape,
 } from "@repo/types";
 import type { CanvasFlowEdge, CanvasFlowNode, DraggedShape } from "@/types";
 import { useTheme } from "@/lib/theme";
+import { fontSizePatch } from "@/lib/canvasText";
+import { useEditorStore } from "@/store";
 import CanvasControlBar, { type CanvasHistory } from "./CanvasControlBar";
 import CanvasEdge from "./CanvasEdge";
 import CanvasNode from "./CanvasNode";
@@ -59,6 +62,14 @@ interface CanvasFlowProps {
  */
 // The end points of a free line are small enough to never be mistaken for a shape, big enough to grab.
 const POINT_SIZE = 16;
+// A text box written by double-click starts small; it fits itself to what is typed (see CanvasNode).
+const TEXT_BOX_WIDTH = 40;
+const TEXT_BOX_HEIGHT = 32;
+
+// Typing in a field (a label, the AI composer, a dialog) owns the keyboard; canvas shortcuts stay out of it.
+const isTypingTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
 const CanvasFlow = ({
   nodes,
@@ -73,12 +84,22 @@ const CanvasFlow = ({
   onCursorMove,
   children,
 }: CanvasFlowProps) => {
-  const { screenToFlowPosition, addNodes, addEdges, deleteElements } = useReactFlow<CanvasFlowNode, CanvasFlowEdge>();
+  const { screenToFlowPosition, addNodes, addEdges, deleteElements, updateNode } = useReactFlow<
+    CanvasFlowNode,
+    CanvasFlowEdge
+  >();
+  const setAutoEditNodeId = useEditorStore((state) => state.setAutoEditNodeId);
   const { zoom } = useViewport();
   const { resolved: theme } = useTheme();
   const counter = useRef(0);
   const lastPointerMove = useRef(0);
   const [dragPoint, setDragPoint] = useState<{ x: number; y: number } | null>(null);
+  /*
+    Fit the view to the canvas it opens with. On an empty canvas React Flow keeps that fit waiting for the
+    first node, so the first thing a user draws or writes would be swept to the middle of the screen. Once
+    the user adds something themselves, the waiting fit is dropped and it stays where it was put.
+   */
+  const [fitOnOpen, setFitOnOpen] = useState(true);
 
   // Deleting a free line (or one end of it) must not leave its other end behind as a stray dot.
   const handleDelete = useCallback(
@@ -123,7 +144,7 @@ const CanvasFlow = ({
 
   // The node's centre lands exactly under the cursor: the drop point is converted into flow space
   // (accounting for pan and zoom) and the node is offset by half its size. The viewport is never
-  // touched, so dropping the first node doesn't zoom.
+  // touched, so dropping the first node neither zooms nor pans.
   const handleDrop = useCallback(
     (event: DragEvent) => {
       event.preventDefault();
@@ -133,6 +154,7 @@ const CanvasFlow = ({
       const raw = event.dataTransfer.getData(SHAPE_DRAG_MIME);
       if (!raw) return;
 
+      setFitOnOpen(false);
       try {
         const shape = JSON.parse(raw) as DraggedShape;
         const center = screenToFlowPosition({ x: event.clientX, y: event.clientY });
@@ -185,9 +207,68 @@ const CanvasFlow = ({
     [screenToFlowPosition, addNodes, addEdges, onDragFinished]
   );
 
+  /*
+    Double-clicking empty canvas writes text there: a borderless text box that starts at the pointer, opens
+    straight into typing and grows to the right and downwards as text is typed. React Flow has no pane double-click event, so the wrapper listens and
+    checks the click landed on the pane itself, not on a node, edge, panel or toolbar drawn over it.
+   */
+  const handleDoubleClick = useCallback(
+    (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      const target = event.target as Element;
+      if (!target.classList.contains("react-flow__pane")) return;
+
+      const center = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      counter.current += 1;
+      const id = `text-${Date.now()}-${counter.current}`;
+
+      setFitOnOpen(false);
+      setAutoEditNodeId(id);
+      addNodes({
+        id,
+        type: CUSTOM_NODE_TYPE,
+        position: { x: center.x, y: center.y - TEXT_BOX_HEIGHT / 2 },
+        style: { width: TEXT_BOX_WIDTH, height: TEXT_BOX_HEIGHT },
+        data: {
+          label: "",
+          color: DEFAULT_NODE_COLOR.bg,
+          textColor: DEFAULT_NODE_COLOR.text,
+          shape: "text",
+          fontSize: TEXT_NODE_FONT_SIZE,
+        },
+      });
+    },
+    [screenToFlowPosition, addNodes, setAutoEditNodeId]
+  );
+
+  // Ctrl/⌘+Shift+> and < make the text of every selected node one step larger or smaller, as in a
+  // document editor. `code` is used so the keys work whatever Shift turns them into on this layout.
+  const nodesRef = useRef(nodes);
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || isTypingTarget(event.target)) return;
+      const direction = event.code === "Period" ? 1 : event.code === "Comma" ? -1 : 0;
+      if (direction === 0) return;
+
+      const selected = nodesRef.current.filter((node) => node.selected);
+      if (selected.length === 0) return;
+      event.preventDefault();
+      for (const node of selected) {
+        const patch = fontSizePatch(node, direction);
+        if (patch) updateNode(node.id, patch);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [updateNode]);
+
   return (
     <div
       className="absolute inset-0 select-none bg-base"
+      onDoubleClick={handleDoubleClick}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       onDragOver={handleDragOver}
@@ -206,7 +287,9 @@ const CanvasFlow = ({
         onDelete={handleDelete}
         deleteKeyCode={["Backspace", "Delete"]}
         connectionMode={ConnectionMode.Loose}
-        fitView
+        // Double-click on empty canvas writes text (see handleDoubleClick) instead of zooming in.
+        zoomOnDoubleClick={false}
+        fitView={fitOnOpen}
         fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
         minZoom={0.2}
         maxZoom={2.5}

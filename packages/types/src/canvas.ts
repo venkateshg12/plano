@@ -93,11 +93,29 @@ export const DEFAULT_EDGE_STYLE: CanvasEdgeStyle = {
     strokeWidth: EDGE_WIDTHS[0],
 };
 
+/* ---------- Label text size ---------- */
+
+// The sizes A−/A+ step through, in px. A node with no `fontSize` is drawn at DEFAULT_FONT_SIZE: how every
+// label looked before sizes existed, so older canvases, templates and AI output are unchanged.
+export const FONT_SIZES = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80] as const;
+export const DEFAULT_FONT_SIZE = 12;
+// Free text written straight onto the canvas starts a little larger than a shape's label.
+export const TEXT_NODE_FONT_SIZE = 16;
+
+/** The next size up (`1`) or down (`-1`) from `current`, clamped to the ends of FONT_SIZES. */
+export const stepFontSize = (current: number | undefined, direction: 1 | -1): number => {
+    const size = current ?? DEFAULT_FONT_SIZE;
+    if (direction === 1) return FONT_SIZES.find((s) => s > size) ?? FONT_SIZES[FONT_SIZES.length - 1]!;
+    return [...FONT_SIZES].reverse().find((s) => s < size) ?? FONT_SIZES[0]!;
+};
+
 export interface CanvasNodeData {
     label: string;
     color: string;
     textColor: string;
     shape: CanvasShape;
+    /** Label size in px. Absent means DEFAULT_FONT_SIZE. */
+    fontSize?: number;
     [key: string]: unknown;
 }
 
