@@ -2,6 +2,7 @@ import axios, { AxiosError } from "axios";
 import { API_URL } from "@/constants/env";
 import { clearUserQueries } from "@/lib/queryClient";
 import { isServerUnavailable } from "@/lib/serverStatus";
+import { SERVER_STARTING_CODE, isUserAction, serverStartingError, serverWaker } from "@/lib/server";
 import { useAuthStore } from "@/store/auth.store";
 import type {
   ApiError,
@@ -52,13 +53,35 @@ const isAuthRoute = (url?: string): boolean =>
 
 type ErrorBody = { message?: string; code?: string; errors?: ApiErrorDetail[] };
 
+/*
+  While the API is known not to be answering (a health check or an earlier request found it down), a
+  user action is not sent: it would only hang until the proxy times out. It fails at once instead, and the
+  "server is starting" popup explains why and says when to try again.
+ */
+API.interceptors.request.use((config) => {
+  if (isUserAction(config.method) && serverWaker.isDown()) {
+    serverWaker.reportUnavailable({ notify: true });
+    return Promise.reject(serverStartingError);
+  }
+  return config;
+});
+
 API.interceptors.response.use(
-  (response) => response,
+  // Every answer from the API proves it is awake, so a user action right after needs no health check.
+  (response) => {
+    serverWaker.markAwake();
+    return response;
+  },
   async (error: AxiosError<ErrorBody>) => {
+    // Stopped before sending by the request interceptor above: already an ApiError.
+    if ((error as unknown as ApiError).code === SERVER_STARTING_CODE) return Promise.reject(error);
+
     const config = error.config as RetryableRequestConfig | undefined;
+    const userAction = isUserAction(config?.method);
 
     // No response at all = network/timeout error, not an HTTP error.
     if (!error.response) {
+      serverWaker.reportUnavailable({ notify: userAction });
       return Promise.reject<ApiError>({
         status: 0,
         message:
@@ -67,6 +90,9 @@ API.interceptors.response.use(
     }
 
     const { status, data } = error.response;
+    // A 4xx was decided by the API itself, so it is awake too. Gateway statuses mean it is not answering.
+    if (isServerUnavailable(status)) serverWaker.reportUnavailable({ notify: userAction });
+    else serverWaker.markAwake();
 
     const shouldAttemptRefresh =
       status === 401 && config && !isAuthRoute(config.url) && !config._retry;
@@ -93,6 +119,7 @@ API.interceptors.response.use(
           ? (refreshError.response?.status ?? 0)
           : undefined;
         if (isServerUnavailable(refreshStatus)) {
+          serverWaker.reportUnavailable({ notify: userAction });
           return Promise.reject<ApiError>({
             status: refreshStatus!,
             message:
