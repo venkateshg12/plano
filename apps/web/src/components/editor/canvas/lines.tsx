@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { CanvasEdgeStyle } from "@repo/types";
+import { PRESET_BRANCHES } from "@/lib/canvasBranch";
 
 export interface LinePreset {
   id: string;
@@ -9,6 +10,8 @@ export interface LinePreset {
   height: number;
   style: Partial<CanvasEdgeStyle>;
   icon: ReactNode;
+  /** One start splitting into this many ends (a one-to-many flow). Absent for a single line. */
+  branches?: number;
 }
 
 const Icon = ({ children, dash }: { children: ReactNode; dash?: string }) => (
@@ -53,6 +56,16 @@ export const LINE_PRESETS: LinePreset[] = [
     height: 70,
     style: { pathType: "elbow", endMarker: "arrow" },
     icon: <Icon><path d="M3 16 H10 V5 H17 M14 2.5 L17 5 L14 7.5" /></Icon>,
+  },
+  {
+    // One flow dividing into several. More branches can be added afterwards from the toolbar over any of them.
+    id: "branch-arrow",
+    label: "Branch arrow (one to many)",
+    width: 160,
+    height: 0,
+    branches: PRESET_BRANCHES,
+    style: { pathType: "elbow", endMarker: "arrow" },
+    icon: <Icon><path d="M3 10 H8 M8 4 V16 M8 4 H15 M8 10 H15 M8 16 H15 M13 2 L15.5 4 L13 6 M13 8 L15.5 10 L13 12 M13 14 L15.5 16 L13 18" /></Icon>,
   },
   {
     id: "double-arrow",

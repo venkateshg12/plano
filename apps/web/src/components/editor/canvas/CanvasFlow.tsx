@@ -18,7 +18,6 @@ import {
   CUSTOM_EDGE_TYPE,
   CUSTOM_NODE_TYPE,
   DEFAULT_NODE_COLOR,
-  FREE_POINT_SHAPE,
   isFreePoint,
   TEXT_NODE_FONT_SIZE,
   type NodeShape,
@@ -26,11 +25,13 @@ import {
 import type { CanvasFlowEdge, CanvasFlowNode, DraggedShape } from "@/types";
 import { useTheme } from "@/lib/theme";
 import { fontSizePatch } from "@/lib/canvasText";
+import { presetBranchEnds } from "@/lib/canvasBranch";
 import { useEditorStore } from "@/store";
 import CanvasControlBar, { type CanvasHistory } from "./CanvasControlBar";
 import CanvasEdge from "./CanvasEdge";
 import CanvasNode from "./CanvasNode";
 import DragPreview from "./DragPreview";
+import { makeFreePoint } from "./freePoint";
 import { SHAPE_DRAG_MIME } from "./ShapePanel";
 
 import "@xyflow/react/dist/style.css";
@@ -60,8 +61,6 @@ interface CanvasFlowProps {
   project, `useLocalFlow` (this browser only) for the signed-out draft — so this component knows nothing
   about where they live. The canvas fills its container edge to edge; panels float above it.
  */
-// The end points of a free line are small enough to never be mistaken for a shape, big enough to grab.
-const POINT_SIZE = 16;
 // A text box written by double-click starts small; it fits itself to what is typed (see CanvasNode).
 const TEXT_BOX_WIDTH = 40;
 const TEXT_BOX_HEIGHT = 32;
@@ -161,22 +160,30 @@ const CanvasFlow = ({
         counter.current += 1;
         const stamp = `${Date.now()}-${counter.current}`;
 
+        if (shape.edge && shape.branches && shape.branches > 1) {
+          // One-to-many: a single start point, several ends, one elbow arrow to each, so the flow visibly divides.
+          const from = { x: center.x - shape.width / 2, y: center.y };
+          const start = makeFreePoint(`point-${stamp}-a`, from);
+          const ends = presetBranchEnds(from, shape.width, shape.branches).map((at, index) =>
+            makeFreePoint(`point-${stamp}-b${index}`, at)
+          );
+          addNodes([start, ...ends]);
+          addEdges(
+            ends.map((end, index) => ({
+              id: `line-${stamp}-${index}`,
+              type: CUSTOM_EDGE_TYPE,
+              source: start.id,
+              target: end.id,
+              data: { label: "", free: true, ...shape.edge },
+            }))
+          );
+          return;
+        }
+
         if (shape.edge) {
           // A free line is two small end points joined by an edge; dragging either end reshapes it.
-          const makePoint = (suffix: string, x: number, y: number): CanvasFlowNode => ({
-            id: `point-${stamp}-${suffix}`,
-            type: CUSTOM_NODE_TYPE,
-            position: { x: x - POINT_SIZE / 2, y: y - POINT_SIZE / 2 },
-            style: { width: POINT_SIZE, height: POINT_SIZE },
-            data: {
-              label: "",
-              color: DEFAULT_NODE_COLOR.bg,
-              textColor: DEFAULT_NODE_COLOR.text,
-              shape: FREE_POINT_SHAPE,
-            },
-          });
-          const start = makePoint("a", center.x - shape.width / 2, center.y + shape.height / 2);
-          const end = makePoint("b", center.x + shape.width / 2, center.y - shape.height / 2);
+          const start = makeFreePoint(`point-${stamp}-a`, { x: center.x - shape.width / 2, y: center.y + shape.height / 2 });
+          const end = makeFreePoint(`point-${stamp}-b`, { x: center.x + shape.width / 2, y: center.y - shape.height / 2 });
           addNodes([start, end]);
           addEdges({
             id: `line-${stamp}`,

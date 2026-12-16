@@ -23,6 +23,8 @@ export interface DraggedShape {
   height: number;
   // Present for a free-standing line or arrow: its style, with `width`/`height` the run to the right and up.
   edge?: Partial<CanvasEdgeStyle>;
+  // A one-to-many arrow: this many ends, all leaving the same start point.
+  branches?: number;
 }
 
 export type EditorStore = {

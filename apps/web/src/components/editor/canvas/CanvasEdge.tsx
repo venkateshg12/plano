@@ -11,9 +11,11 @@ import {
   useReactFlow,
   type EdgeProps,
 } from "@xyflow/react";
-import type { CanvasEdgeStyle } from "@repo/types";
+import { CUSTOM_EDGE_TYPE, type CanvasEdgeStyle } from "@repo/types";
 import type { CanvasFlowEdge, CanvasFlowNode } from "@/types";
+import { branchEnd } from "@/lib/canvasBranch";
 import EdgeStyleToolbar from "./EdgeStyleToolbar";
+import { freshStamp, makeFreePoint } from "./freePoint";
 import { EdgeMarkerDef } from "./edgeMarkers";
 import { dashArrayOf, resolveEdgeStyle } from "./edgeStyle";
 
@@ -42,7 +44,7 @@ const CanvasEdge = ({
   selected,
   data,
 }: EdgeProps<CanvasFlowEdge>) => {
-  const { updateEdgeData } = useReactFlow<CanvasFlowNode, CanvasFlowEdge>();
+  const { updateEdgeData, getEdge, getEdges, getNode, addNodes, addEdges } = useReactFlow<CanvasFlowNode, CanvasFlowEdge>();
   const label = data?.label ?? "";
   const [isHovered, setIsHovered] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -75,6 +77,42 @@ const CanvasEdge = ({
   });
 
   const changeStyle = (patch: Partial<CanvasEdgeStyle>) => updateEdgeData(id, patch);
+
+  /*
+    One-to-many: another arrow from the same start (same node and handle) to a new free end, styled like this
+    one, fanned out beside the existing branches. Made with React Flow's own add helpers, so it syncs to the
+    room, saves, and undoes in one step like anything else drawn.
+   */
+  const addBranch = () => {
+    const edge = getEdge(id);
+    if (!edge) return;
+    const sameStart = (other: CanvasFlowEdge) =>
+      other.source === edge.source && (other.sourceHandle ?? null) === (edge.sourceHandle ?? null);
+    const centreOf = (nodeId: string) => {
+      const node = getNode(nodeId);
+      if (!node) return null;
+      const width = node.measured?.width ?? node.width ?? 0;
+      const height = node.measured?.height ?? node.height ?? 0;
+      return { x: node.position.x + width / 2, y: node.position.y + height / 2 };
+    };
+    const siblingEnds = getEdges()
+      .filter(sameStart)
+      .map((other) => centreOf(other.target))
+      .filter((point): point is { x: number; y: number } => point !== null);
+
+    const stamp = freshStamp();
+    const end = makeFreePoint(`point-${stamp}-b`, branchEnd({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, siblingEnds));
+    addNodes(end);
+    addEdges({
+      id: `line-${stamp}`,
+      type: CUSTOM_EDGE_TYPE,
+      source: edge.source,
+      sourceHandle: edge.sourceHandle,
+      target: end.id,
+      // Its end is a free point, so it routes like a free line whatever it starts from.
+      data: { ...style, label: "", free: true },
+    });
+  };
 
   const startEditing = () => {
     setDraft(label);
@@ -168,7 +206,7 @@ const CanvasEdge = ({
             // Above the nodes layer, or a free line's end dots would sit on top of the toolbar and swallow its clicks.
             style={{ transform: `translate(-50%, -100%) translate(${labelX}px, ${Math.min(sourceY, targetY, labelY) - 20}px)`, pointerEvents: "all", zIndex: 2000 }}
           >
-            <EdgeStyleToolbar style={style} onChange={changeStyle} />
+            <EdgeStyleToolbar style={style} onChange={changeStyle} onAddBranch={addBranch} />
           </div>
         )}
       </EdgeLabelRenderer>

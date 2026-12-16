@@ -24,6 +24,8 @@ import { MARKER_LABELS, dashArrayOf } from "./edgeStyle";
 interface EdgeStyleToolbarProps {
   style: CanvasEdgeStyle;
   onChange: (patch: Partial<CanvasEdgeStyle>) => void;
+  /** Adds another arrow from the same start: a flow dividing one-to-many. */
+  onAddBranch?: () => void;
 }
 
 const Glyph = ({ children, width = 1.6, dash }: { children: ReactNode; width?: number; dash?: string }) => (
@@ -109,9 +111,10 @@ const MarkerPicker = ({
 /*
   Floats above a selected line or arrow, the way Excalidraw's properties panel does: how the line
   runs (straight, curved, elbow), how it is drawn (solid, dashed, dotted), how heavy it is, and what
-  sits at each end. `nodrag nopan` keeps clicks here from moving the canvas.
+  sits at each end, and a Branch button that splits the flow one-to-many. `nodrag nopan` keeps clicks here
+  from moving the canvas.
  */
-const EdgeStyleToolbar = ({ style, onChange }: EdgeStyleToolbarProps) => (
+const EdgeStyleToolbar = ({ style, onChange, onAddBranch }: EdgeStyleToolbarProps) => (
   <div
     className="nodrag nopan flex items-center gap-0.5 rounded-xl border border-surface-border bg-elevated/95 p-1 shadow-xl backdrop-blur-md"
     onPointerDown={(event) => event.stopPropagation()}
@@ -140,6 +143,23 @@ const EdgeStyleToolbar = ({ style, onChange }: EdgeStyleToolbarProps) => (
     <Divider />
     <MarkerPicker side="start" value={style.startMarker} onChange={(startMarker) => onChange({ startMarker })} />
     <MarkerPicker side="end" value={style.endMarker} onChange={(endMarker) => onChange({ endMarker })} />
+    {onAddBranch && (
+      <>
+        <Divider />
+        <button
+          type="button"
+          title="Add branch (one to many)"
+          aria-label="Add branch"
+          onClick={onAddBranch}
+          className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-copy-secondary outline-none transition-colors hover:bg-subtle hover:text-copy-primary focus-visible:ring-2 focus-visible:ring-brand"
+        >
+          <Glyph>
+            <path d="M2.5 8 H6.5 M6.5 3.5 V12.5 M6.5 3.5 H13.5 M6.5 12.5 H13.5 M11.5 1.5 L13.5 3.5 L11.5 5.5 M11.5 10.5 L13.5 12.5 L11.5 14.5" />
+          </Glyph>
+          <span className="font-mono text-[11px]">Branch</span>
+        </button>
+      </>
+    )}
   </div>
 );
 

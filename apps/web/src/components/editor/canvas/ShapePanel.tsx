@@ -44,7 +44,7 @@ const ShapePanel = ({ onDragStart, onDragEnd }: ShapePanelProps) => {
       label: preset.label,
       hint: "Line",
       icon: preset.icon,
-      payload: { type: "line", width: preset.width, height: preset.height, edge: preset.style } satisfies DraggedShape,
+      payload: { type: "line", width: preset.width, height: preset.height, edge: preset.style, branches: preset.branches } satisfies DraggedShape,
     })),
   ];
 
