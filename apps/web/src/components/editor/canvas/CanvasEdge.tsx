@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState, type KeyboardEvent } from "react";
+import { memo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -9,11 +9,14 @@ import {
   getSmoothStepPath,
   getStraightPath,
   useReactFlow,
+  useStoreApi,
   type EdgeProps,
+  type NodePositionChange,
 } from "@xyflow/react";
-import { CUSTOM_EDGE_TYPE, type CanvasEdgeStyle } from "@repo/types";
+import { CUSTOM_EDGE_TYPE, isFreePoint, type CanvasEdgeStyle } from "@repo/types";
 import type { CanvasFlowEdge, CanvasFlowNode } from "@/types";
 import { branchEnd } from "@/lib/canvasBranch";
+import { linkedFreePoints } from "@/lib/canvasSnap";
 import EdgeStyleToolbar from "./EdgeStyleToolbar";
 import { freshStamp, makeFreePoint } from "./freePoint";
 import { EdgeMarkerDef } from "./edgeMarkers";
@@ -41,10 +44,17 @@ const CanvasEdge = ({
   targetY,
   sourcePosition,
   targetPosition,
+  sourceHandleId,
+  targetHandleId,
   selected,
   data,
 }: EdgeProps<CanvasFlowEdge>) => {
-  const { updateEdgeData, getEdge, getEdges, getNode, addNodes, addEdges } = useReactFlow<CanvasFlowNode, CanvasFlowEdge>();
+  const { updateEdgeData, getEdge, getEdges, getNode, addNodes, addEdges, screenToFlowPosition } = useReactFlow<
+    CanvasFlowNode,
+    CanvasFlowEdge
+  >();
+  const flowStore = useStoreApi<CanvasFlowNode, CanvasFlowEdge>();
+  const drag = useRef<{ start: { x: number; y: number }; from: Map<string, { x: number; y: number }>; moved: boolean } | null>(null);
   const label = data?.label ?? "";
   const [isHovered, setIsHovered] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -52,20 +62,19 @@ const CanvasEdge = ({
 
   const style = resolveEdgeStyle(data);
 
-  // A free-standing line has no handle sides to leave from, so elbows and curves leave along its main direction.
-  let fromSide = sourcePosition;
-  let toSide = targetPosition;
-  if (data?.free) {
-    const dx = targetX - sourceX;
-    const dy = targetY - sourceY;
-    if (Math.abs(dx) >= Math.abs(dy)) {
-      fromSide = dx >= 0 ? Position.Right : Position.Left;
-      toSide = dx >= 0 ? Position.Left : Position.Right;
-    } else {
-      fromSide = dy >= 0 ? Position.Bottom : Position.Top;
-      toSide = dy >= 0 ? Position.Top : Position.Bottom;
-    }
-  }
+  /*
+    A free end (a line point, handle "point") has no side to leave from, so elbows and curves leave it along
+    the line's main direction. An end attached to a shape leaves from the side of the dot it is on.
+   */
+  const dx = targetX - sourceX;
+  const dy = targetY - sourceY;
+  const horizontal = Math.abs(dx) >= Math.abs(dy);
+  const forward = horizontal ? (dx >= 0 ? Position.Right : Position.Left) : dy >= 0 ? Position.Bottom : Position.Top;
+  const backward = horizontal ? (dx >= 0 ? Position.Left : Position.Right) : dy >= 0 ? Position.Top : Position.Bottom;
+  const sourceFree = sourceHandleId === "point" || (data?.free && !sourceHandleId);
+  const targetFree = targetHandleId === "point" || (data?.free && !targetHandleId);
+  const fromSide = sourceFree ? forward : sourcePosition;
+  const toSide = targetFree ? backward : targetPosition;
 
   const [edgePath, labelX, labelY] = pathFor(style.pathType, {
     sourceX,
@@ -114,6 +123,61 @@ const CanvasEdge = ({
     });
   };
 
+  /*
+    Dragging a line by its body moves the whole line: every free end joined to it (all of a branch arrow's
+    ends) moves by the pointer's travel. Ends attached to shapes stay where they are, so the line stretches
+    from them. The moves go through React Flow's change events like a node drag, so they sync to the room
+    and undo as one step. A press that barely moves is left as a click, which selects the line.
+   */
+  const movablePoints = () =>
+    linkedFreePoints(id, getEdges(), (nodeId) => isFreePoint(getNode(nodeId)?.data?.shape));
+
+  const emitMove = (offset: { x: number; y: number }, dragging: boolean) => {
+    const current = drag.current;
+    if (!current) return;
+    const changes: NodePositionChange[] = [...current.from].map(([nodeId, from]) => ({
+      id: nodeId,
+      type: "position",
+      position: { x: from.x + offset.x, y: from.y + offset.y },
+      dragging,
+    }));
+    flowStore.getState().triggerNodeChanges(changes);
+  };
+
+  const handlePointerDown = (event: PointerEvent<SVGGElement>) => {
+    if (event.button !== 0 || isEditing) return;
+    const points = movablePoints();
+    if (points.length === 0) return;
+    const from = new Map<string, { x: number; y: number }>();
+    for (const nodeId of points) {
+      const node = getNode(nodeId);
+      if (node) from.set(nodeId, { ...node.position });
+    }
+    drag.current = { start: screenToFlowPosition({ x: event.clientX, y: event.clientY }), from, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handlePointerMove = (event: PointerEvent<SVGGElement>) => {
+    const current = drag.current;
+    if (!current) return;
+    const at = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    const offset = { x: at.x - current.start.x, y: at.y - current.start.y };
+    if (!current.moved && Math.hypot(offset.x, offset.y) * flowStore.getState().transform[2] < 3) return;
+    current.moved = true;
+    emitMove(offset, true);
+  };
+
+  const handlePointerUp = (event: PointerEvent<SVGGElement>) => {
+    const current = drag.current;
+    if (!current) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (current.moved) {
+      const at = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      emitMove({ x: at.x - current.start.x, y: at.y - current.start.y }, false);
+    }
+    drag.current = null;
+  };
+
   const startEditing = () => {
     setDraft(label);
     setIsEditing(true);
@@ -143,7 +207,17 @@ const CanvasEdge = ({
         <EdgeMarkerDef id={startId} kind={style.startMarker} color={stroke} />
         <EdgeMarkerDef id={endId} kind={style.endMarker} color={stroke} />
       </defs>
-      <g onMouseEnter={() => setIsHovered(true)} onMouseLeave={() => setIsHovered(false)} onDoubleClick={startEditing}>
+      <g
+        // Lines with free ends can be dragged whole, so a press on them must not pan the canvas.
+        className={data?.free ? "nopan cursor-move" : undefined}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        onDoubleClick={startEditing}
+        onPointerDown={data?.free ? handlePointerDown : undefined}
+        onPointerMove={data?.free ? handlePointerMove : undefined}
+        onPointerUp={data?.free ? handlePointerUp : undefined}
+        onPointerCancel={data?.free ? handlePointerUp : undefined}
+      >
         <BaseEdge
           id={id}
           path={edgePath}

@@ -8,7 +8,12 @@ import {
   MiniMap,
   ReactFlow,
   useReactFlow,
+  useStoreApi,
   useViewport,
+  type Connection,
+  type FinalConnectionState,
+  type HandleType,
+  type NodeChange,
   type OnConnect,
   type OnDelete,
   type OnEdgesChange,
@@ -26,12 +31,14 @@ import type { CanvasFlowEdge, CanvasFlowNode, DraggedShape } from "@/types";
 import { useTheme } from "@/lib/theme";
 import { fontSizePatch } from "@/lib/canvasText";
 import { presetBranchEnds } from "@/lib/canvasBranch";
+import { NEAR_RADIUS, SNAP_RADIUS, nearestBox, nearestHandle, rewireEdges, type Box, type SnapTarget } from "@/lib/canvasSnap";
 import { useEditorStore } from "@/store";
+import { useCanvasSnapStore } from "@/store/canvasSnap.store";
 import CanvasControlBar, { type CanvasHistory } from "./CanvasControlBar";
 import CanvasEdge from "./CanvasEdge";
 import CanvasNode from "./CanvasNode";
 import DragPreview from "./DragPreview";
-import { makeFreePoint } from "./freePoint";
+import { POINT_SIZE, freshStamp, makeFreePoint } from "./freePoint";
 import { SHAPE_DRAG_MIME } from "./ShapePanel";
 
 import "@xyflow/react/dist/style.css";
@@ -88,6 +95,7 @@ const CanvasFlow = ({
     CanvasFlowEdge
   >();
   const setAutoEditNodeId = useEditorStore((state) => state.setAutoEditNodeId);
+  const flowStore = useStoreApi<CanvasFlowNode, CanvasFlowEdge>();
   const { zoom } = useViewport();
   const { resolved: theme } = useTheme();
   const counter = useRef(0);
@@ -99,6 +107,134 @@ const CanvasFlow = ({
     the user adds something themselves, the waiting fit is dropped and it stays where it was put.
    */
   const [fitOnOpen, setFitOnOpen] = useState(true);
+
+  // The latest graph, for handlers that must not be rebuilt on every change (keyboard, drag).
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  useEffect(() => {
+    nodesRef.current = nodes;
+    edgesRef.current = edges;
+  }, [nodes, edges]);
+
+  /*
+    Snap-to-connect. While one free line end is dragged, the shape it nears shows its dots; within
+    SNAP_RADIUS of a dot the end jumps onto it, and on release every line using that end is rewired to the
+    shape (the end point itself is removed), so the line follows the shape from then on. The dot pulses
+    once to say it attached. Edges are rewired before the point is removed, because the room deletes a
+    removed node's edges.
+   */
+  const shapeBoxes = useCallback((): Box[] => {
+    const { nodeLookup } = flowStore.getState();
+    const boxes: Box[] = [];
+    for (const node of nodesRef.current) {
+      if (isFreePoint(node.data?.shape) || node.hidden) continue;
+      const internal = nodeLookup.get(node.id);
+      const at = internal?.internals.positionAbsolute ?? node.position;
+      const width = internal?.measured.width ?? node.measured?.width ?? node.width ?? 0;
+      const height = internal?.measured.height ?? node.measured?.height ?? node.height ?? 0;
+      if (width > 0 && height > 0) boxes.push({ id: node.id, x: at.x, y: at.y, width, height });
+    }
+    return boxes;
+  }, [flowStore]);
+
+  const attachPoint = useCallback(
+    (pointId: string, target: SnapTarget) => {
+      const isFree = (id: string) => isFreePoint(nodesRef.current.find((node) => node.id === id)?.data?.shape);
+      const rewired = rewireEdges(edgesRef.current, pointId, target).map((edge) => ({
+        ...edge,
+        // Routing follows the ends: a line still with a free end keeps leaving along its own direction.
+        data: { label: "", ...edge.data, free: isFree(edge.source) || isFree(edge.target) },
+      }));
+      if (rewired.length === 0) return;
+      onEdgesChange(rewired.map((edge) => ({ type: "replace", id: edge.id, item: edge })));
+      onNodesChange([{ type: "remove", id: pointId }]);
+      useCanvasSnapStore.getState().flashConnected(target);
+    },
+    [onEdgesChange, onNodesChange]
+  );
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<CanvasFlowNode>[]) => {
+      const moves = changes.filter((change) => change.type === "position");
+      const move = moves.length === 1 ? moves[0] : null;
+      const point = move?.position && move.dragging !== undefined ? nodesRef.current.find((node) => node.id === move.id) : null;
+      if (!move || move.type !== "position" || !move.position || !point || !isFreePoint(point.data?.shape)) {
+        onNodesChange(changes);
+        return;
+      }
+
+      const half = POINT_SIZE / 2;
+      const centre = { x: move.position.x + half, y: move.position.y + half };
+      const boxes = shapeBoxes();
+      const target = nearestHandle(centre, boxes, SNAP_RADIUS / zoom);
+      const snapped = target
+        ? changes.map((change) =>
+            change === move ? { ...move, position: { x: target.at.x - half, y: target.at.y - half } } : change
+          )
+        : changes;
+      onNodesChange(snapped);
+
+      const snap = useCanvasSnapStore.getState();
+      if (move.dragging) {
+        const near = target
+          ? { nodeId: target.nodeId, handleId: target.handleId }
+          : (() => {
+              const box = nearestBox(centre, boxes, NEAR_RADIUS / zoom);
+              return box ? { nodeId: box.id, handleId: null } : null;
+            })();
+        if (near?.nodeId !== snap.near?.nodeId || near?.handleId !== snap.near?.handleId) snap.setNear(near);
+        return;
+      }
+
+      // Released: attach if over a dot, otherwise just clear the hints.
+      if (target) attachPoint(point.id, target);
+      else if (snap.near) snap.setNear(null);
+    },
+    [onNodesChange, shapeBoxes, zoom, attachPoint]
+  );
+
+  /*
+    An attached end can be pulled off again: drag it (just outside the dot) to another dot to move it there,
+    or into empty canvas to leave a free end where it is dropped.
+   */
+  const reconnectFixed = useRef<HandleType | null>(null);
+  const handleReconnectStart = useCallback((_event: unknown, _edge: CanvasFlowEdge, fixed: HandleType) => {
+    reconnectFixed.current = fixed;
+  }, []);
+
+  const handleReconnect = useCallback(
+    (edge: CanvasFlowEdge, connection: Connection) => {
+      // React Flow reports the end that stays put; the other end of the connection is the new one.
+      const draggedTarget = reconnectFixed.current !== "target";
+      const fixedNode = draggedTarget ? edge.source : edge.target;
+      const fixedHandle = (draggedTarget ? edge.sourceHandle : edge.targetHandle) ?? null;
+      const fromIsFixed = connection.source === fixedNode && (connection.sourceHandle ?? null) === fixedHandle;
+      const node = fromIsFixed ? connection.target : connection.source;
+      const handle = fromIsFixed ? connection.targetHandle : connection.sourceHandle;
+      const item = draggedTarget
+        ? { ...edge, target: node, targetHandle: handle }
+        : { ...edge, source: node, sourceHandle: handle };
+      onEdgesChange([{ type: "replace", id: edge.id, item }]);
+    },
+    [onEdgesChange]
+  );
+
+  const handleReconnectEnd = useCallback(
+    (event: globalThis.MouseEvent | TouchEvent, edge: CanvasFlowEdge, fixed: HandleType, state: FinalConnectionState) => {
+      reconnectFixed.current = null;
+      if (state.isValid || state.toHandle) return;
+      const pointer = "changedTouches" in event ? event.changedTouches[0] : event;
+      if (!pointer) return;
+      const point = makeFreePoint(`point-${freshStamp()}`, screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY }));
+      const draggedTarget = fixed !== "target";
+      const item = draggedTarget
+        ? { ...edge, target: point.id, targetHandle: "point", data: { label: "", ...edge.data, free: true } }
+        : { ...edge, source: point.id, sourceHandle: "point", data: { label: "", ...edge.data, free: true } };
+      addNodes(point);
+      onEdgesChange([{ type: "replace", id: edge.id, item }]);
+    },
+    [screenToFlowPosition, addNodes, onEdgesChange]
+  );
 
   // Deleting a free line (or one end of it) must not leave its other end behind as a stray dot.
   const handleDelete = useCallback(
@@ -250,10 +386,6 @@ const CanvasFlow = ({
 
   // Ctrl/⌘+Shift+> and < make the text of every selected node one step larger or smaller, as in a
   // document editor. `code` is used so the keys work whatever Shift turns them into on this layout.
-  const nodesRef = useRef(nodes);
-  useEffect(() => {
-    nodesRef.current = nodes;
-  }, [nodes]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || isTypingTarget(event.target)) return;
@@ -288,8 +420,11 @@ const CanvasFlow = ({
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         defaultEdgeOptions={defaultEdgeOptions}
-        onNodesChange={onNodesChange}
+        onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
+        onReconnectStart={handleReconnectStart}
+        onReconnect={handleReconnect}
+        onReconnectEnd={handleReconnectEnd}
         onConnect={onConnect}
         onDelete={handleDelete}
         deleteKeyCode={["Backspace", "Delete"]}

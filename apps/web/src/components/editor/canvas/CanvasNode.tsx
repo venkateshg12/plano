@@ -11,6 +11,7 @@ import { useTheme } from "@/lib/theme";
 import { themedNodeColors } from "@/lib/nodeTheme";
 import { fontSizePatch } from "@/lib/canvasText";
 import { useEditorStore } from "@/store";
+import { useCanvasSnapStore } from "@/store/canvasSnap.store";
 
 const MIN_WIDTH = 80;
 const MIN_HEIGHT = 40;
@@ -33,6 +34,9 @@ const EDITOR_CLASS =
 // loose connection mode that lets any handle connect to any other.
 const HANDLE_CLASS =
   "!h-2.5 !w-2.5 !rounded-full !border-2 !border-base !bg-brand opacity-0 transition-opacity duration-150 group-hover:opacity-100";
+
+// A dot a dragged line end is about to attach to: larger, solid and ringed, so the user sees it will hold.
+const HANDLE_TARGET_CLASS = "!h-4 !w-4 !opacity-100 shadow-[0_0_0_5px_var(--accent-primary-dim),0_0_12px_var(--accent-primary)]";
 
 const HANDLES = [
   { id: "top", position: Position.Top },
@@ -58,7 +62,9 @@ const LinePoint = ({ selected }: { selected: boolean }) => (
       id="point"
       type="source"
       position={Position.Top}
-      className="!left-1/2 !top-1/2 !h-px !w-px !min-h-0 !min-w-0 !border-0 !bg-transparent opacity-0"
+      // Only an anchor for the line: a press on the dot drags the end, never starts a new connection.
+      isConnectable={false}
+      className="!pointer-events-none !left-1/2 !top-1/2 !h-px !w-px !min-h-0 !min-w-0 !border-0 !bg-transparent opacity-0"
     />
   </div>
 );
@@ -71,6 +77,9 @@ const LinePoint = ({ selected }: { selected: boolean }) => (
 const CanvasNode = ({ id, data, selected }: NodeProps<CanvasFlowNode>) => {
   const { updateNodeData, updateNode, getNode, deleteElements } = useReactFlow<CanvasFlowNode>();
   const setAutoEditNodeId = useEditorStore((state) => state.setAutoEditNodeId);
+  // Snap-to-connect hints (see CanvasFlow): which of this node's dots to show, enlarge or pulse.
+  const snapNear = useCanvasSnapStore((state) => (state.near?.nodeId === id ? (state.near.handleId ?? "any") : null));
+  const justConnected = useCanvasSnapStore((state) => (state.connected?.nodeId === id ? state.connected.handleId : null));
   // Text written onto the canvas by double-click mounts straight into typing.
   const [isEditing, setIsEditing] = useState(() => useEditorStore.getState().autoEditNodeId === id);
 
@@ -242,8 +251,18 @@ const CanvasNode = ({ id, data, selected }: NodeProps<CanvasFlowNode>) => {
           id={handle.id}
           type="source"
           position={handle.position}
-          className={cn(HANDLE_CLASS, !framed && isEditing && "!hidden")}
-        />
+          className={cn(
+            HANDLE_CLASS,
+            "transition-[opacity,width,height,box-shadow]",
+            snapNear && "opacity-70",
+            (snapNear === handle.id || justConnected === handle.id) && HANDLE_TARGET_CLASS,
+            !framed && isEditing && "!hidden"
+          )}
+        >
+          {justConnected === handle.id && (
+            <span className="pointer-events-none absolute -inset-1.5 animate-ping rounded-full bg-brand/50" />
+          )}
+        </Handle>
       ))}
 
       <ShapeBody shape={shape} fill={fill} stroke={stroke} strokeWidth={selected ? 2 : 1.5} selected={framed}>

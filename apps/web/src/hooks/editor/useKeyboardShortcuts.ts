@@ -28,9 +28,9 @@ export function useKeyboardShortcuts({
           tagName === "INPUT" ||
           tagName === "TEXTAREA" ||
           tagName === "SELECT" ||
-          (activeEl as HTMLElement).isContentEditable ||
-          activeEl.classList.contains("nodrag") ||
-          activeEl.classList.contains("nopan")
+          // Fields own their keys. Not "nopan"/"nodrag" elements: React Flow marks every edge nopan, so a
+          // selected line would otherwise swallow Ctrl+Z.
+          (activeEl as HTMLElement).isContentEditable
         ) {
           return
         }
