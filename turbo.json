@@ -10,6 +10,9 @@
         "$TURBO_DEFAULT$",
         ".env*"
       ],
+      "env": [
+        "API_PROXY_TARGET"
+      ],
       "outputs": [
         "dist/**",
         "build/**",
