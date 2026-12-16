@@ -1,6 +1,6 @@
 import { orm } from "../../prisma/db";
 import type { AiMeta } from "@repo/types";
-import { AllProvidersFailedError, type RunMeta } from "./runWithFallback";
+import type { RunMeta } from "./runWithFallback";
 import type { TokenUsage } from "./design";
 
 export type RunStatus = "completed" | "failed" | "cancelled";
@@ -45,12 +45,3 @@ export const toAiMeta = (meta: RunMeta, usage: TokenUsage = {}): AiMeta => ({
     ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
     ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
 });
-
-const PROVIDER_NAMES: Record<string, string> = { nvidia: "NVIDIA", google: "Gemini" };
-
-/** A message for the chat when every provider failed: what happened to each, in plain words. */
-export const describeProviderFailure = (error: AllProvidersFailedError) => {
-    const last = new Map(error.attempts.map((attempt) => [attempt.provider, attempt.error ?? "failed"]));
-    const parts = [...last].map(([provider, reason]) => `${PROVIDER_NAMES[provider] ?? provider}: ${reason}`);
-    return `Sorry, I couldn't get an answer from the AI providers (${parts.join(" · ")}). Please try again in a moment.`;
-};

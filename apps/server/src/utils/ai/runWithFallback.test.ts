@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AllProvidersFailedError, RunCancelledError, isRetryable, runWithFallback, type Attempt } from "./runWithFallback";
+import { AllProvidersFailedError, RunCancelledError, describeProviderFailure, isRetryable, runWithFallback, type Attempt } from "./runWithFallback";
 
 const attempt = <T>(provider: string, run: Attempt<T>["run"], timeoutMs = 1_000): Attempt<T> => ({
     provider,
@@ -135,5 +135,20 @@ describe("runWithFallback", () => {
         );
         await expect(result).rejects.toBeInstanceOf(RunCancelledError);
         expect(second).not.toHaveBeenCalled();
+    });
+});
+
+describe("describeProviderFailure", () => {
+    const failed = (...errors: string[]) =>
+        new AllProvidersFailedError(errors.map((error, index) => ({ provider: `p${index}`, modelId: "m", ok: false, latencyMs: 1, error })));
+
+    it("never shows status codes or provider names", () => {
+        const message = describeProviderFailure(failed("HTTP 410", "HTTP 400"));
+        expect(message).not.toMatch(/HTTP|410|400|p0|p1|NVIDIA|Gemini/);
+        expect(message).toMatch(/isn't available/);
+    });
+
+    it("says busy when every provider timed out or was rate limited", () => {
+        expect(describeProviderFailure(failed("timed out", "rate limited (429)"))).toMatch(/busy/);
     });
 });

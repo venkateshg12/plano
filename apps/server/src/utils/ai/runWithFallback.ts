@@ -115,6 +115,21 @@ export const describeFailure = (error: unknown): string => {
     return message.replace(/\s+/g, " ").slice(0, 120);
 };
 
+/*
+  What the chat says when every provider failed. Plain words only: status codes, provider names and model
+  ids mean nothing to the person asking and say too much about the setup. The details are in the task logs
+  (each caller logs `error.attempts`). Busy (timeouts, rate limits) is worth retrying soon; anything else
+  (a retired model, a rejected key) needs fixing on our side, so it does not promise that a retry will work.
+ */
+export const describeProviderFailure = (error: AllProvidersFailedError): string => {
+    const busy =
+        error.attempts.length > 0 &&
+        error.attempts.every((attempt) => attempt.error === "timed out" || attempt.error?.startsWith("rate limited"));
+    return busy
+        ? "The AI is busy right now and couldn't answer in time. Please try again in a minute."
+        : "Sorry, the AI assistant isn't available right now. Please try again a little later.";
+};
+
 export const runWithFallback = async <T>(
     attempts: Attempt<T>[],
     { validate, retries = 1, signal, sleep = defaultSleep, now = Date.now }: RunOptions<T> = {}

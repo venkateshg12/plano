@@ -35,14 +35,19 @@ export interface ProviderModel {
     providerOptions?: ProviderOptions;
 }
 
+// Short model tags that are acronyms, not words.
+const ACRONYMS = new Set(["vl"]);
+
 const titleCase = (text: string) =>
     text
         .split(/[-_]/)
         .filter(Boolean)
-        .map((word) => (/^\d/.test(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
+        .map((word) =>
+            /^\d/.test(word) ? word : ACRONYMS.has(word) ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1)
+        )
         .join(" ");
 
-/** "nvidia/nemotron-3-super-120b-a12b" -> "Nemotron 3 Super"; "gemini-3.8-flash" -> "Gemini 3.8 Flash". */
+/** "nvidia/nemotron-3.5-super-vl-120b-a12b" -> "Nemotron 3.5 Super VL"; "gemini-3.8-flash" -> "Gemini 3.8 Flash". */
 export const friendlyModelName = (modelId: string) =>
     titleCase((modelId.split("/").pop() ?? modelId).replace(/-\d+b(?:-a\d+b)?$/i, "").replace(/-instruct$/i, ""));
 
@@ -77,7 +82,7 @@ const build = (id: ProviderId): ProviderModel[] => {
                 label: friendlyModelName(NVIDIA_MODEL),
                 model: nvidia(NVIDIA_MODEL),
                 timeoutMs: AI_NVIDIA_TIMEOUT_MS,
-                // Nemotron 3 is a reasoning model. Measured against this key, thinking off was both faster and more
+                // Nemotron is a reasoning model. Measured against this key, thinking off was both faster and more
                 // reliable for structured edits (one thinking-on run produced 11 nodes and a single edge).
                 providerOptions: { nvidia: { chat_template_kwargs: { enable_thinking: false } } },
             },

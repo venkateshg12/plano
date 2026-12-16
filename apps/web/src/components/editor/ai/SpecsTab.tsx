@@ -37,12 +37,12 @@ const SpecsTab = ({ project }: { project: ProjectSummary }) => {
 
   // The starter learns the outcome straight from Trigger.dev, even if a feed message is missed.
   const handleRunFinished = useCallback(
-    ({ succeeded, error }: { succeeded: boolean; error?: string }) => {
+    ({ succeeded }: { succeeded: boolean }) => {
       setActiveRun(null);
       if (succeeded) {
         void queryClient.invalidateQueries({ queryKey: ["specs", project.id] });
       } else {
-        setRunError(error ?? "Spec generation failed. Please try again.");
+        setRunError("Spec generation failed. Please try again.");
       }
     },
     [project.id],

@@ -17,7 +17,7 @@ const FINAL_STATUSES = new Set([
 
 interface RunWatcherProps {
   run: AiRunStarted;
-  onFinished: (outcome: { succeeded: boolean; error?: string }) => void;
+  onFinished: (outcome: { succeeded: boolean }) => void;
 }
 
 /*
@@ -31,15 +31,16 @@ const RunWatcher = ({ run, onFinished }: RunWatcherProps) => {
   });
 
   useEffect(() => {
+    // Raw run errors (stack traces, provider codes) are for the console, never the panel: callers show
+    // their own plain message when `succeeded` is false.
     if (error) {
-      onFinished({ succeeded: false, error: error.message });
+      console.error("[ai] could not follow the run:", error);
+      onFinished({ succeeded: false });
       return;
     }
     if (realtimeRun && FINAL_STATUSES.has(realtimeRun.status)) {
-      onFinished({
-        succeeded: realtimeRun.status === "COMPLETED",
-        error: realtimeRun.error?.message,
-      });
+      if (realtimeRun.error) console.error("[ai] run failed:", realtimeRun.error);
+      onFinished({ succeeded: realtimeRun.status === "COMPLETED" });
     }
   }, [realtimeRun, error, onFinished]);
 

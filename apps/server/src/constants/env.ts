@@ -120,7 +120,7 @@ export const TRIGGER_SECRET_KEY = getEnv("TRIGGER_SECRET_KEY");
   production refuses (see utils/ai/providers.ts).
  */
 export const NVIDIA_API_KEY = getEnv("NVIDIA_API_KEY", "");
-export const NVIDIA_MODEL = getEnv("NVIDIA_MODEL", "nvidia/nemotron-3-super-120b-a12b");
+export const NVIDIA_MODEL = getEnv("NVIDIA_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b");
 export const NVIDIA_BASE_URL = getEnv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1");
 export const GOOGLE_GENERATIVE_AI_API_KEY = getEnv("GOOGLE_GENERATIVE_AI_API_KEY", "");
 export const GEMINI_MODEL = getEnv("GEMINI_MODEL", "gemini-3.8-flash");
