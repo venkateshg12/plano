@@ -19,6 +19,16 @@ const realtimeUrlFrom = (apiOrigin: string | undefined): string | undefined => {
   }
 };
 
+// The REST base is `/backend` (or an http(s) origin). A ws(s) value here breaks every request, so the page
+// waits forever: refuse to build it rather than ship that.
+const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "";
+if (/^wss?:/i.test(apiUrl)) {
+  throw new Error(
+    `NEXT_PUBLIC_API_URL is "${apiUrl}", a WebSocket address. It must be /backend or an http(s) URL; ` +
+      "the WebSocket address belongs in NEXT_PUBLIC_REALTIME_URL."
+  );
+}
+
 const realtimeUrl = process.env.NEXT_PUBLIC_REALTIME_URL || realtimeUrlFrom(process.env.API_PROXY_TARGET);
 
 if (!realtimeUrl && process.env.VERCEL) {
