@@ -263,7 +263,7 @@ const DEFAULT_IMAGE_PROMPT = "Turn this sketch into an architecture diagram on t
  */
 export const startImageDesignRunService = async (userId: string, query: ImageDesignQuery, image: { bytes: Buffer; mediaType: ImageType }): Promise<AiRunStarted> => {
     const { project } = await assertProjectAccess(query.roomId, userId);
-    appAssert(getVisionChain().length > 0, INTERNAL_SERVER_ERROR, "Reading images needs a Gemini API key, which this server does not have configured");
+    appAssert(getVisionChain().length > 0, INTERNAL_SERVER_ERROR, "Reading images isn't available right now");
 
     const prompt = query.prompt?.trim() || DEFAULT_IMAGE_PROMPT;
     const imagePath = await putBytes(storagePaths.upload(project.id, crypto.randomUUID(), EXTENSION[image.mediaType]), image.bytes, image.mediaType);

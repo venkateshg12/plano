@@ -15,7 +15,7 @@ export const designAgentPayloadSchema = z.object({
 export type DesignAgentPayload = z.infer<typeof designAgentPayloadSchema>;
 
 /*
-  Build mode: prompt -> provider chain (NVIDIA, then Gemini) -> repaired, quality-checked edit plan -> applied
+  Build mode: prompt -> provider chain (NVIDIA, then Groq) -> repaired, quality-checked edit plan -> applied
   to the shared room. The shared flow (designFlow.ts) does everything around the plan, including the undo
   snapshot; this task only says how the plan is produced.
  */

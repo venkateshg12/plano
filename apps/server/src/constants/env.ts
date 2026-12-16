@@ -115,19 +115,21 @@ export const CACHE_ENABLED = getEnv("CACHE_ENABLED", "true");
 export const TRIGGER_SECRET_KEY = getEnv("TRIGGER_SECRET_KEY");
 
 /*
-  AI. Providers are tried in AI_PROVIDER_ORDER: NVIDIA (OpenAI-compatible NIM) first, Gemini second. With no
+  AI. Providers are tried in AI_PROVIDER_ORDER: Groq first (fastest: gpt-oss-120b answered design prompts
+  in ~3.5s against NVIDIA's ~7s), NVIDIA second, which also reads images for sketch-to-diagram. With no
   key at all, development falls back to deterministic generators so the flow still runs end to end;
   production refuses (see utils/ai/providers.ts).
  */
 export const NVIDIA_API_KEY = getEnv("NVIDIA_API_KEY", "");
 export const NVIDIA_MODEL = getEnv("NVIDIA_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b");
 export const NVIDIA_BASE_URL = getEnv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1");
-export const GOOGLE_GENERATIVE_AI_API_KEY = getEnv("GOOGLE_GENERATIVE_AI_API_KEY", "");
-export const GEMINI_MODEL = getEnv("GEMINI_MODEL", "gemini-3.8-flash");
-// A second Gemini model tried right after the first. Free-tier quota and capacity are per model, so this
-// survives the first one being rate limited or overloaded. Empty disables it.
-export const GEMINI_FALLBACK_MODEL = getEnv("GEMINI_FALLBACK_MODEL", "gemini-3.1-flash-lite");
-export const AI_PROVIDER_ORDER = getEnv("AI_PROVIDER_ORDER", "nvidia,google");
+export const GROQ_API_KEY = getEnv("GROQ_API_KEY", "");
+export const GROQ_MODEL = getEnv("GROQ_MODEL", "openai/gpt-oss-120b");
+// A second Groq model tried right after the first. Free-tier limits are per model, so this survives the
+// first one being rate limited. Empty disables it.
+export const GROQ_FALLBACK_MODEL = getEnv("GROQ_FALLBACK_MODEL", "qwen/qwen3.8-27b");
+export const GROQ_BASE_URL = getEnv("GROQ_BASE_URL", "https://api.groq.com/openai/v1");
+export const AI_PROVIDER_ORDER = getEnv("AI_PROVIDER_ORDER", "groq,nvidia");
 export const NVIDIA_RPM = getEnv("NVIDIA_RPM", "35");
 
 const positiveNumber = (key: string, fallback: number) => {

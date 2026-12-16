@@ -1,13 +1,13 @@
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { JSONValue, LanguageModel } from "ai";
+import { wrapLanguageModel, type JSONValue, type LanguageModel, type LanguageModelMiddleware } from "ai";
 import {
     AI_NVIDIA_TIMEOUT_MS,
     AI_PROVIDER_ORDER,
     AI_TIMEOUT_MS,
-    GEMINI_FALLBACK_MODEL,
-    GEMINI_MODEL,
-    GOOGLE_GENERATIVE_AI_API_KEY,
+    GROQ_API_KEY,
+    GROQ_BASE_URL,
+    GROQ_FALLBACK_MODEL,
+    GROQ_MODEL,
     NODE_ENV,
     NVIDIA_API_KEY,
     NVIDIA_BASE_URL,
@@ -19,7 +19,7 @@ import { getAiRedis } from "../redis";
 import { takeSlot } from "./rateLimit";
 import { isOpen, recordFailure, recordSuccess } from "./circuitBreaker";
 
-export type ProviderId = "nvidia" | "google";
+export type ProviderId = "nvidia" | "groq";
 export type ProviderOptions = Record<string, Record<string, JSONValue>>;
 
 export interface ProviderModel {
@@ -29,14 +29,14 @@ export interface ProviderModel {
     label: string;
     model: LanguageModel;
     timeoutMs: number;
-    /** Can read images. The NVIDIA text models cannot; Gemini can. */
+    /** Can read images. Set per model (see VISION_MODELS). */
     vision?: boolean;
     /** Request-body extras for this provider, passed straight through as `providerOptions`. */
     providerOptions?: ProviderOptions;
 }
 
 // Short model tags that are acronyms, not words.
-const ACRONYMS = new Set(["vl"]);
+const ACRONYMS = new Set(["vl", "gpt", "oss"]);
 
 const titleCase = (text: string) =>
     text
@@ -47,7 +47,7 @@ const titleCase = (text: string) =>
         )
         .join(" ");
 
-/** "nvidia/nemotron-3.5-super-vl-120b-a12b" -> "Nemotron 3.5 Super VL"; "gemini-3.8-flash" -> "Gemini 3.8 Flash". */
+/** "nvidia/nemotron-3.5-super-vl-120b-a12b" -> "Nemotron 3.5 Super VL"; "openai/gpt-oss-120b" -> "GPT OSS". */
 export const friendlyModelName = (modelId: string) =>
     titleCase((modelId.split("/").pop() ?? modelId).replace(/-\d+b(?:-a\d+b)?$/i, "").replace(/-instruct$/i, ""));
 
@@ -61,18 +61,51 @@ const nvidia = NVIDIA_API_KEY
       })
     : null;
 
-const google = GOOGLE_GENERATIVE_AI_API_KEY ? createGoogleGenerativeAI({ apiKey: GOOGLE_GENERATIVE_AI_API_KEY }) : null;
+const groq = GROQ_API_KEY
+    ? createOpenAICompatible({
+          name: "groq",
+          baseURL: GROQ_BASE_URL,
+          apiKey: GROQ_API_KEY,
+          // Groq's schema mode is strict: every property must be required, and our plan schema has optional
+          // fields, so it rejects the request (400). Plain JSON mode works; the result is still parsed against
+          // the schema, repaired and quality-checked like any other provider's.
+          supportsStructuredOutputs: false,
+          includeUsage: true,
+      })
+    : null;
 
-const buildGoogle = (modelId: string): ProviderModel => ({
-    provider: "google",
+// Models known to read images, for sketch-to-diagram. A model not listed here is never sent an image.
+const VISION_MODELS = new Set(["nvidia/nemotron-3.5-super-vl-120b-a12b"]);
+
+// gpt-oss models think before answering; low effort keeps structured edits fast without hurting them.
+const groqOptions = (modelId: string): ProviderOptions | undefined =>
+    modelId.startsWith("openai/gpt-oss") ? { groq: { reasoning_effort: "low" } } : undefined;
+
+/*
+  Groq's JSON mode sends no schema and insists the messages mention JSON. So when a structured answer is
+  asked for, the schema itself goes into a system message: the model sees exactly what shape to return.
+ */
+const jsonSchemaInPrompt: LanguageModelMiddleware = {
+    specificationVersion: "v4",
+    transformParams: async ({ params }) => {
+        if (params.responseFormat?.type !== "json") return params;
+        const schema = params.responseFormat.schema ? `\n${JSON.stringify(params.responseFormat.schema)}` : "";
+        const content = `Reply with a single JSON object only: no prose, no code fences. It must match this JSON schema:${schema}`;
+        return { ...params, prompt: [{ role: "system", content }, ...params.prompt] };
+    },
+};
+
+const buildGroq = (modelId: string): ProviderModel => ({
+    provider: "groq",
     modelId,
     label: friendlyModelName(modelId),
-    model: google!(modelId),
+    model: wrapLanguageModel({ model: groq!(modelId), middleware: jsonSchemaInPrompt }),
     timeoutMs: AI_TIMEOUT_MS,
-    vision: true,
+    vision: VISION_MODELS.has(modelId),
+    providerOptions: groqOptions(modelId),
 });
 
-// Every model this provider id stands for, best first. Gemini contributes two: the main model and a backup.
+// Every model this provider id stands for, best first. Groq contributes two: the main model and a backup.
 const build = (id: ProviderId): ProviderModel[] => {
     if (id === "nvidia" && nvidia) {
         return [
@@ -82,15 +115,16 @@ const build = (id: ProviderId): ProviderModel[] => {
                 label: friendlyModelName(NVIDIA_MODEL),
                 model: nvidia(NVIDIA_MODEL),
                 timeoutMs: AI_NVIDIA_TIMEOUT_MS,
+                vision: VISION_MODELS.has(NVIDIA_MODEL),
                 // Nemotron is a reasoning model. Measured against this key, thinking off was both faster and more
                 // reliable for structured edits (one thinking-on run produced 11 nodes and a single edge).
                 providerOptions: { nvidia: { chat_template_kwargs: { enable_thinking: false } } },
             },
         ];
     }
-    if (id === "google" && google) {
-        const backup = GEMINI_FALLBACK_MODEL && GEMINI_FALLBACK_MODEL !== GEMINI_MODEL ? [buildGoogle(GEMINI_FALLBACK_MODEL)] : [];
-        return [buildGoogle(GEMINI_MODEL), ...backup];
+    if (id === "groq" && groq) {
+        const backup = GROQ_FALLBACK_MODEL && GROQ_FALLBACK_MODEL !== GROQ_MODEL ? [buildGroq(GROQ_FALLBACK_MODEL)] : [];
+        return [buildGroq(GROQ_MODEL), ...backup];
     }
     return [];
 };
@@ -103,12 +137,12 @@ const build = (id: ProviderId): ProviderModel[] => {
 export const getProviderChain = (): ProviderModel[] => {
     const wanted = AI_PROVIDER_ORDER.split(",")
         .map((id) => id.trim().toLowerCase())
-        .filter((id): id is ProviderId => id === "nvidia" || id === "google");
+        .filter((id): id is ProviderId => id === "nvidia" || id === "groq");
 
     const chain = [...new Set(wanted)].flatMap(build);
 
     if (chain.length === 0 && NODE_ENV === "production") {
-        throw new Error("No AI provider is configured: set NVIDIA_API_KEY and/or GOOGLE_GENERATIVE_AI_API_KEY");
+        throw new Error("No AI provider is configured: set NVIDIA_API_KEY and/or GROQ_API_KEY");
     }
     return chain;
 };
@@ -172,5 +206,5 @@ export const attemptsFor = <T>(
         },
     }));
 
-/** The providers that can read an image: sketches skip NVIDIA's text-only models. */
+/** The models that can read an image: sketches skip text-only models. */
 export const getVisionChain = (): ProviderModel[] => getProviderChain().filter((provider) => provider.vision);

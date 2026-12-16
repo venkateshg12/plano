@@ -22,15 +22,14 @@ export interface ImageInput {
 
 export class NoVisionProviderError extends Error {
     constructor() {
-        super("Reading images needs a Gemini API key; no vision-capable AI provider is configured");
+        super("No vision-capable AI model is configured");
         this.name = "NoVisionProviderError";
     }
 }
 
 /*
   Sketch to diagram: the same edit-plan schema, repair step and quality gate as a text prompt, but the model
-  is shown the image. Only vision-capable providers are tried, so this path uses Gemini, not NVIDIA's text
-  models.
+  is shown the image. Only models listed as vision-capable in providers.ts are tried.
  */
 export const generateImagePlan = async (image: ImageInput, prompt: string, graph: FlowGraph, options: { signal?: AbortSignal } = {}): Promise<DesignResult> => {
     const rawChain = getVisionChain();

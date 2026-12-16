@@ -156,7 +156,7 @@ export const executeDesignFlow = async ({ projectId, runId, kind, startText, sig
         }
         if (error instanceof NoVisionProviderError || error instanceof PlanQualityError) {
             await publishStatus(projectId, { kind, runId, step: "error", text: "Couldn't read the sketch." });
-            await publishAssistantMessage(projectId, error instanceof NoVisionProviderError ? "Reading images needs a Gemini API key, which this server doesn't have configured." : "I couldn't recognise enough of an architecture in that image. Try a clearer, closer photo with readable labels.", { runId });
+            await publishAssistantMessage(projectId, error instanceof NoVisionProviderError ? "Reading images isn't available right now. Please describe the diagram in words instead." : "I couldn't recognise enough of an architecture in that image. Try a clearer, closer photo with readable labels.", { runId });
             await recordRunResult(runId, { status: "failed", queuedMs });
             return { status: "failed" as const, reason: "image" };
         }

@@ -7,7 +7,7 @@ import { AllProvidersFailedError, runWithFallback, type RunMeta } from "./runWit
 import { assertPlanQuality, repairPlan } from "./planQuality";
 import { describeGraph, type FlowGraph } from "./graph";
 import { getAiRedis } from "../redis";
-import { AI_PROVIDER_ORDER, GEMINI_MODEL, NVIDIA_MODEL } from "../../constants/env";
+import { AI_PROVIDER_ORDER, GROQ_MODEL, NVIDIA_MODEL } from "../../constants/env";
 
 /*
   The model doesn't return a whole new graph; it returns edits to the current one. That is what lets
@@ -22,7 +22,7 @@ export const MAX_DESIGN_OPERATIONS = 80;
 
 export const designPlanSchema = z.object({
     summary: z.string().describe("One or two sentences for the chat, describing what was changed or answering the question."),
-    // No `.max()` here: a maxItems bound on this array makes Gemini reject the request (400). The cap is
+    // No `.max()` here: a maxItems bound on this array makes some providers reject the request (400). The cap is
     // applied in generateDesignPlan instead.
     operations: z.array(designOperationSchema),
 });
@@ -140,7 +140,7 @@ export const computePlanCacheKey = (
 ): string => {
     const graphSig = computeGraphSignature(graph);
     const focus = (focusNodeIds ?? []).slice().sort().join(",");
-    const raw = `${prompt.trim()}:${graphSig}:${focus}:${AI_PROVIDER_ORDER}:${NVIDIA_MODEL}:${GEMINI_MODEL}`;
+    const raw = `${prompt.trim()}:${graphSig}:${focus}:${AI_PROVIDER_ORDER}:${NVIDIA_MODEL}:${GROQ_MODEL}`;
     const hash = crypto.createHash("sha256").update(raw).digest("hex");
     return `plano:ai:plan:${projectId}:${hash}`;
 };
@@ -328,7 +328,7 @@ const DEFAULT_FALLBACK = {
 };
 
 /*
-  Used when no Gemini key is configured. Picks a canned design by keyword and lays it out to the
+  Used when no AI key is configured. Picks a canned design by keyword and lays it out to the
   right of anything already on the canvas, so it never draws over existing work.
  */
 export const fallbackDesignPlan = (prompt: string, graph: FlowGraph): DesignPlan => {
@@ -359,7 +359,7 @@ export const fallbackDesignPlan = (prompt: string, graph: FlowGraph): DesignPlan
     ];
 
     return {
-        summary: `Drafted ${design.name} with ${design.nodes.length} components. (Offline mode: set GOOGLE_GENERATIVE_AI_API_KEY for designs tailored to your prompt.)`,
+        summary: `Drafted ${design.name} with ${design.nodes.length} components. (Offline mode: set NVIDIA_API_KEY or GROQ_API_KEY for designs tailored to your prompt.)`,
         operations,
     };
 };

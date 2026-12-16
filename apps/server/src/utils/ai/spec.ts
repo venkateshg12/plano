@@ -101,7 +101,7 @@ export const generateSpecMarkdown = async (input: SpecInput, options: { signal?:
 };
 
 /*
-  Deterministic spec built straight from the graph, used when no Gemini key is configured. It is
+  Deterministic spec built straight from the graph, used when no AI key is configured. It is
   plainer than a model's, but it is accurate: it only states what the canvas contains.
  */
 export const fallbackSpecMarkdown = ({ projectName, graph }: SpecInput): string => {
@@ -135,7 +135,7 @@ export const fallbackSpecMarkdown = ({ projectName, graph }: SpecInput): string 
 **Generated:** ${date}
 **Topology:** ${graph.nodes.length} components, ${graph.edges.length} connections
 
-> Offline draft generated from the canvas alone. Set GOOGLE_GENERATIVE_AI_API_KEY on the server for a full AI-written specification.
+> Offline draft generated from the canvas alone. Set NVIDIA_API_KEY or GROQ_API_KEY on the server for a full AI-written specification.
 
 ## 1. Executive Summary
 

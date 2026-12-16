@@ -47,7 +47,7 @@ const percent = (n: number) => `${Math.round(n * 100)}%`;
 const main = async () => {
     const chain = getProviderChain();
     if (chain.length === 0) {
-        console.error("No AI provider is configured (set NVIDIA_API_KEY and/or GOOGLE_GENERATIVE_AI_API_KEY).");
+        console.error("No AI provider is configured (set NVIDIA_API_KEY and/or GROQ_API_KEY).");
         process.exit(1);
     }
     const count = Math.min(PROMPTS.length, Number(value("prompts")) || PROMPTS.length);

@@ -24,7 +24,6 @@
     "realtime:load": "tsx src/scripts/realtime-load.ts"
   },
   "dependencies": {
-    "@ai-sdk/google": "^4.0.90",
     "@ai-sdk/openai-compatible": "^3.0.67",
     "@bull-board/api": "^8.1.2",
     "@bull-board/express": "^8.1.2",
